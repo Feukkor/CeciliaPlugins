@@ -1,0 +1,11 @@
+/.agents/
+/AGENTS.md
+/.codex/
+/.aws/
+node_modules/
+.env
+.env.*
+*.log
+*.zip
+.DS_Store
+Thumbs.db

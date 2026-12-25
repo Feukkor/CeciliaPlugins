@@ -1,0 +1,62 @@
+.inkfold-tool,
+.inkfold-read {
+  color: var(--muted);
+  border-radius: 50%;
+  inline-size: 2rem;
+  block-size: 2rem;
+}
+.inkfold-active,
+.inkfold-tool:hover,
+.inkfold-read:hover {
+  background: var(--default-hover);
+  color: var(--foreground);
+}
+.inkfold-read {
+  inline-size: 1.5rem;
+  min-inline-size: 1.5rem;
+  block-size: 1.5rem;
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+}
+.inkfold-read svg { inline-size: .875rem; }
+.inkfold-write {
+  box-sizing: border-box;
+  inline-size: min(23rem, calc(100vw - 2rem));
+  max-block-size: min(32rem, 74vh);
+  overflow: auto;
+  padding: 1rem;
+  color: var(--foreground);
+  font-family: var(--font-ui);
+}
+.inkfold-write textarea { resize: vertical; }
+.inkfold-write .inkfold-secret textarea,
+.inkfold-note {
+  background: var(--foreground);
+  color: var(--surface);
+  caret-color: var(--surface);
+  border-radius: .75rem;
+  line-height: 1.6;
+  padding: .625rem .75rem;
+}
+.inkfold-write .inkfold-secret textarea::placeholder {
+  color: var(--surface);
+  opacity: .75;
+}
+.inkfold-security { display: grid; gap: .375rem; }
+.inkfold-help,
+.inkfold-error {
+  font-size: .75rem;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.inkfold-error { color: var(--danger); }
+.inkfold-dialog { max-inline-size: min(26rem, calc(100vw - 2rem)); }
+.inkfold-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-block-size: 52vh;
+  overflow: auto;
+  padding: 1rem;
+}

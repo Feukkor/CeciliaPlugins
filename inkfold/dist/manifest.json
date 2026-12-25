@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/@acidify/cecilia-plugin-sdk/manifest.schema.json",
+  "apiVersion": 1,
+  "id": "inkfold",
+  "name": "墨笺",
+  "version": "1.0.0",
+  "description": "在普通聊天文字中夹带一张加密短笺。点击气泡旁的锁查看，复制气泡只保留明文。",
+  "main": "main.mjs",
+  "renderer": "renderer.mjs",
+  "styles": "styles.css",
+  "permissions": ["chat:write", "secrets"],
+  "defaultConfig": { "alphabet": "compact" },
+  "configSchema": {
+    "passphrase": {
+      "type": "secret",
+      "title": "共享口令（可选）",
+      "description": "保存后发送时默认使用，适用于所有聊天。请通过其他安全渠道约定高强度随机口令。更换后，旧笺需恢复原口令才能读取。",
+      "placeholder": "留空时仅绑定会话与发信人"
+    },
+    "alphabet": {
+      "type": "enum",
+      "title": "默认隐写方式",
+      "description": "若对方看不到锁或提示数据不完整，切换到兼容模式后重新发送。接收时自动识别。",
+      "default": "compact",
+      "options": [
+        { "value": "compact", "label": "紧凑 · 变体选择符" },
+        { "value": "compat", "label": "兼容 · 零宽字符" }
+      ]
+    }
+  }
+}

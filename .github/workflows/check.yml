@@ -1,0 +1,41 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      zip:
+        value: ${{ jobs.check.outputs.zip }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      zip: ${{ steps.meta.outputs.zip }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Verify ZIP integrity
+        id: meta
+        run: |
+          zip="$(jq -r '.id + "-" + .version + ".zip"' manifest.json)"
+          unzip -t "$zip"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plugin
+          path: ${{ steps.meta.outputs.zip }}
+          if-no-files-found: error

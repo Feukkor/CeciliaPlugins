@@ -55,8 +55,10 @@ test('watch builds both entries, CSS and manifest, surviving an invalid edit', a
   await write('src/styles.css', (await read('src/styles.css')) + '\n.inkfold-probe { display: flex }')
   await waitFor(ready)
   assert.match(await read('dist/styles.css'), /inkfold-probe/)
-  await write('manifest.json', (await read('manifest.json')).replace('1.0.0', '1.0.1'))
+  const manifest = JSON.parse(await read('manifest.json'))
+  const nextVersion = manifest.version === '9.0.0' ? '9.0.1' : '9.0.0'
+  await write('manifest.json', JSON.stringify({ ...manifest, version: nextVersion }))
   await waitFor(ready)
-  assert.equal(JSON.parse(await read('dist/manifest.json')).version, '1.0.1')
+  assert.equal(JSON.parse(await read('dist/manifest.json')).version, nextVersion)
   assert.ok(!(await readdir(cwd)).some(path => path.endsWith('.zip')))
 })

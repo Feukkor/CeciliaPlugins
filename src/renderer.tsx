@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  defineRendererPlugin, type ComposerToolbarContext, type RendererExtensionContext,
+  defineRendererPlugin, type ComposerToolbarContext, type MessageRowBubbleActionOverrides, type RendererExtensionContext,
 } from '@acidify/cecilia-plugin-sdk/renderer'
 import type { ChatMessage } from '@acidify/cecilia-plugin-sdk/model'
 import { Button, Chip, Dialog, Popover, Spinner, Stack, Switch, TextArea } from '@acidify/cecilia-plugin-sdk/ui'
@@ -11,6 +11,9 @@ import './styles.css'
 type Context = RendererExtensionContext
 type ToolProps = { ctx: Context, composer: ComposerToolbarContext, signal: AbortSignal }
 type Opened = { note: string, locked: boolean }
+
+// Older hosts expose +1 as a bubble action. Newer hosts provide a separate menu plugin.
+const legacyActions: MessageRowBubbleActionOverrides & { onPlusOne: false } = { onPlusOne: false }
 
 async function call<T>(ctx: Context, method: string, payload?: unknown): Promise<Result<T>> {
   try {
@@ -235,8 +238,7 @@ export default defineRendererPlugin({
       render({ message, renderBubble, renderDefault }) {
         const view = projections.get(message)
         if (!view) return renderDefault()
-        // +1 replays the stored original, even with a custom message in renderBubble.
-        return renderBubble({ message: view.display, actions: { onPlusOne: false } })
+        return renderBubble({ message: view.display, actions: legacyActions })
       },
     })
     ctx.slots.register('message.beside', {

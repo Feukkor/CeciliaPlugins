@@ -3,7 +3,12 @@
   "apiVersion": 1,
   "id": "inkfold",
   "name": "墨笺",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "author": "Feukkor",
+  "update": {
+    "provider": "github-release",
+    "repo": "Feukkor/cecilia-inkfold"
+  },
   "description": "在普通聊天文字中夹带一张加密短笺。点击气泡旁的锁查看，复制气泡只保留明文。",
   "main": "main.mjs",
   "renderer": "renderer.mjs",

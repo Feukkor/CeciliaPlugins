@@ -2,9 +2,20 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { unzipSync } from 'fflate'
+import { valid } from 'semver'
 import { validatePluginManifest } from '@acidify/cecilia-plugin-sdk/vite'
 
 const manifest = validatePluginManifest(JSON.parse(readFileSync('manifest.json', 'utf8')))
+const pkg = JSON.parse(readFileSync('package.json', 'utf8'))
+assert.equal(valid(manifest.version), manifest.version, 'Use a SemVer version without a tag prefix or build suffix')
+assert.equal(pkg.version, manifest.version, 'package.json and manifest.json versions differ')
+assert.equal(pkg.name, 'cecilia-' + manifest.id)
+assert.equal(manifest.update?.provider, 'github-release')
+assert.equal(pkg.repository, 'github:' + manifest.update.repo)
+if (process.env.GITHUB_REF_TYPE === 'tag') {
+  assert.equal(process.env.GITHUB_REF_NAME, 'v' + manifest.version, 'Release tag and manifest version differ')
+  assert.equal(process.env.GITHUB_REPOSITORY, manifest.update.repo, 'Unexpected GitHub release repository')
+}
 const archive = manifest.id + '-' + manifest.version + '.zip'
 const bytes = readFileSync(archive)
 const entries = unzipSync(bytes)

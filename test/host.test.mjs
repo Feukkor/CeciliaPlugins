@@ -14,7 +14,7 @@ const { createRoot } = await import('react-dom/client')
 
 function wrapper({ children }) { return h('div', null, children) }
 const ui = {
-  Chip: wrapper, Stack: wrapper, Spinner: () => h('span', null, '…'),
+  Chip: wrapper, Stack: wrapper, Tooltip: wrapper, Spinner: () => h('span', null, '…'),
   Button: props => h('button', {
     'aria-label': props['aria-label'], onClick: props.onPress, disabled: props.isDisabled,
   }, props.children),
@@ -49,6 +49,7 @@ function mockHost() {
     composer: { registerToolbarButton: value => register('button', value) },
     messages: {
       registerRowRenderer: value => register('row', value),
+      registerSegmentRenderer: value => register('segment', value),
       registerInlineRule: value => register('inline', value),
       onBeforeSend: value => register('before', value),
     },
@@ -58,7 +59,7 @@ function mockHost() {
       getSelf: () => ({ uin: self }),
       useAccount: () => ({ self: { uin: self }, online: true }),
     },
-    rpc: { mutate: async (method, payload) => handlers.get(method)(payload, new AbortController().signal) },
+    rpc: { mutate: async (method, payload, options) => handlers.get(method)(payload, options?.signal ?? new AbortController().signal) },
     chat: { send: async (dest, content, options) => {
       const result = entries.get('before')({ peer: dest, content, source: options.source })
       outgoing.push({ peer: dest, sender: { uin: self }, status: 'sent', id: 1, segments: result.content ?? content })
@@ -163,8 +164,8 @@ test('built SDK modules / toolbar to recipient, default copy and reveal on deman
   assert.ok(!body().includes(note))
   await host.unmount()
   await host.activate()
-  assert.equal(host.handlers.size, 4)
-  assert.equal(host.entries.size, 5)
+  assert.equal(host.handlers.size, 5)
+  assert.equal(host.entries.size, 6)
   await host.unmount()
 })
 
@@ -189,6 +190,88 @@ test('built UI / abort on chat switch, no draft after closing, no secret fallbac
   assert.match(response.error, /共享口令/)
   host.self = 10003
   assert.match((await host.context.rpc.mutate('seal', request)).error, /账号/)
+  await host.unmount()
+})
+
+test('sender can suppress unmatched locks, including card and static forwarded details', async () => {
+  const host = mockHost()
+  const password = 'test-only'
+  host.password = password
+  host.context.config.useConfig = () => ({ showLockWithoutPassphrase: false })
+  await host.activate()
+  await host.showTool()
+  await click('写墨笺')
+  assert.match(body(), /仅口令匹配/)
+  await fill('公开文字', '公开')
+  await fill('隐藏内容', '正确口令才可读')
+  await waitFor(() => !button('加密发送').disabled)
+  await click('加密发送')
+  await waitFor(() => host.outgoing.length === 1)
+  const [message] = host.outgoing
+  const row = host.entries.get('row')
+  const slot = host.entries.get('message.beside')
+  const detail = host.entries.get('segment')
+  const lock = () => document.querySelector('[aria-label="打开墨笺"]')
+  const hint = () => document.querySelector('[aria-label="此消息包含加密内容"]')
+  const notices = []
+  globalThis.__CECILIA_SDK__.toast = label => notices.push(label)
+  let verified = 0
+  const probe = host.handlers.get('canRead')
+  host.handlers.set('canRead', async (...args) => {
+    const result = await probe(...args)
+    assert.equal(typeof result.data, 'boolean')
+    verified++
+    return result
+  })
+  assert.ok(row.match(message))
+  const bubble = row.render({ message, renderBubble: opts => opts })
+  const normal = slot.render(bubble)
+  const card = { message: { ...message, segments: [{ type: 'forward', resId: 'bundle', preview: [] }] } }
+  host.context.chat.getForwardedMessages = async (id, { signal }) => {
+    assert.equal(id, 'bundle')
+    assert.ok(!signal.aborted)
+    return [{ segments: [{ type: 'text', text: 'plain' }] }, message]
+  }
+  assert.ok(slot.when(card))
+  assert.ok(!slot.when({ ...card, selecting: true }))
+  function forwarded(text) {
+    const parts = [text.slice(0, 11), text.slice(11)].map(text => ({ type: 'text', text }))
+    const item = { ...message, peer: { scene: 'friend', uin: 0 }, sender: { uin: 0 }, segments: parts }
+    assert.ok(!detail.match(parts[1], { message }))
+    assert.ok(detail.match(parts[1], { message: item }))
+    return detail.render({ message: item, renderDefault: () => '公开' })
+  }
+  const detailView = forwarded(message.segments[0].text)
+  host.self = 22222
+  for (const view of [normal, slot.render(card), detailView]) {
+    for (const candidate of [undefined, 'wrong', password]) {
+      host.password = candidate
+      const before = verified
+      await act(async () => root.render(view))
+      assert.ok(!lock() && !hint())
+      await waitFor(() => verified > before)
+      assert.ok(!body().includes('正确口令才可读'))
+      if (candidate !== password) assert.ok(!lock() && !hint())
+      else if (view !== normal && view !== detailView) assert.ok(hint() && !lock())
+      else {
+        await click('打开墨笺')
+        await waitFor(() => body().includes('正确口令才可读'))
+        await click('收起')
+      }
+      await act(async () => root.render(null))
+    }
+  }
+  const input = { self: 22222, peer: message.peer, cover: '公开', note: '只有提示', alphabet: 'compat' }
+  for (const locked of [false, true]) {
+    const { data } = await host.context.rpc.mutate('seal', { ...input, locked })
+    host.password = undefined
+    await act(async () => root.render(forwarded(data)))
+    assert.ok(hint() && !lock())
+    await click('此消息包含加密内容')
+    assert.equal(notices.pop(), '此消息包含加密内容')
+    assert.ok(!document.querySelector('article'))
+    host.password = password
+  }
   await host.unmount()
 })
 

@@ -12,6 +12,8 @@
   color: var(--foreground);
 }
 .inkfold-read {
+  vertical-align: middle;
+  margin-inline-start: .25rem;
   inline-size: 1.5rem;
   min-inline-size: 1.5rem;
   block-size: 1.5rem;
@@ -19,6 +21,7 @@
   color: var(--accent-soft-foreground);
 }
 .inkfold-read svg { inline-size: .875rem; }
+.inkfold-hint { cursor: help; }
 .inkfold-write {
   box-sizing: border-box;
   inline-size: min(23rem, calc(100vw - 2rem));

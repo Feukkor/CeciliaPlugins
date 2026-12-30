@@ -1,5 +1,15 @@
 import type { ChatMessage, Segment } from '@acidify/cecilia-plugin-sdk/model'
-import { clean } from './wire.ts'
+import { clean, parseFrame } from './wire.ts'
+
+export function forwardedNote(segments: readonly Segment[]) {
+  let text = ''
+  for (const segment of segments) {
+    if (segment.type !== 'text') return
+    text += segment.text
+  }
+  const frame = parseFrame(text)
+  if (frame) return { text, ...frame }
+}
 
 export type Projection = { display: ChatMessage, text?: string }
 

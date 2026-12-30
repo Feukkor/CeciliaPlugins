@@ -3,7 +3,8 @@
   "apiVersion": 1,
   "id": "inkfold",
   "name": "墨笺",
-  "version": "1.0.1",
+  "version": "1.1.0",
+  "minCeciliaVersion": "0.29.2",
   "author": "Feukkor",
   "update": {
     "provider": "github-release",
@@ -13,14 +14,20 @@
   "main": "main.mjs",
   "renderer": "renderer.mjs",
   "styles": "styles.css",
-  "permissions": ["chat:write", "secrets"],
-  "defaultConfig": { "alphabet": "compact" },
+  "permissions": ["chat:read", "chat:write", "secrets"],
+  "defaultConfig": { "alphabet": "compact", "showLockWithoutPassphrase": true },
   "configSchema": {
     "passphrase": {
       "type": "secret",
       "title": "共享口令（可选）",
       "description": "保存后发送时默认使用，适用于所有聊天。请通过其他安全渠道约定高强度随机口令。更换后，旧笺需恢复原口令才能读取。",
       "placeholder": "留空时仅绑定会话与发信人"
+    },
+    "showLockWithoutPassphrase": {
+      "type": "boolean",
+      "title": "向口令不匹配的人显示小锁",
+      "description": "仅影响此后用共享口令发送的墨笺。关闭后，对方未设口令或口令错误时不显示锁和转发提示。旧版插件仍可能显示锁。",
+      "default": true
     },
     "alphabet": {
       "type": "enum",

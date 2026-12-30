@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ChatMessage, Peer } from '@acidify/cecilia-plugin-sdk/model'
-import { measure, openNote, seal } from '../src/codec.ts'
-import { clean, encodeFrame, MAX_BYTES, parseFrame, VERSION, type SealRequest } from '../src/wire.ts'
+import { canRead, measure, openNote, seal } from '../src/codec.ts'
+import { clean, encodeFrame, HIDE_LOCK, MAX_BYTES, parseFrame, VERSION, type SealRequest } from '../src/wire.ts'
 import { project } from '../src/bubble.ts'
 
 const sender = 10001
@@ -91,6 +91,36 @@ test('password mode, absent / wrong password and downgrade protection', async ()
   await assert.rejects(openNote({ ...received, text: draft.cover + encodeFrame(frame, 'compact') }, password))
   assert.equal((await openNote({ ...received, text: await seal(input) }, password)).locked, false)
 })
+
+test('v1 password messages from 1.0.1 remain bound to the original chat', async () => {
+  const bytes = Buffer.from('FaTl+slBEEha3n6b8hoD795J/mR8r4YqoArhBv6SKWP4KRq+RkWX', 'base64')
+  const text = '旧笺' + encodeFrame(bytes, 'compact')
+  assert.equal((await openNote({ ...received, text }, 'test-only')).note, '保留原会话')
+  await assert.rejects(openNote({ self, text, forwarded: true }, 'test-only'), /原会话/)
+  await assert.rejects(openNote({ self, text: await seal(input), forwarded: true }), /原会话/)
+})
+
+for (const alphabet of ['compat', 'compact'] as const) {
+  test(alphabet + ' / shared passphrase and sender visibility in merged forwards', async () => {
+    const draft = { ...input, alphabet, note: '转发'.repeat(50), locked: true, hideLock: true }
+    const password = 'test-only'
+    const text = await seal(draft, password)
+    assert.equal(Array.from(text).length, measure(draft).symbols)
+    const parsed = parseFrame(text)!
+    assert.ok(parsed.portable && parsed.hideLock && parsed.locked)
+    const forward = { self: 456789, forwarded: true, text } as const
+    assert.equal(await canRead(forward), false)
+    assert.equal(await canRead(forward, 'wrong'), false)
+    assert.equal(await canRead(forward, password), true)
+    assert.equal((await openNote(forward, password)).note, draft.note)
+    await assert.rejects(openNote({ ...forward, text: '改' + text }, password))
+    await assert.rejects(openNote({ ...received, text, sender: 22222 }, password))
+    await assert.rejects(openNote({ ...received, text, peer: { ...group, uin: 55555 } }, password))
+    parsed.frame[0] ^= HIDE_LOCK
+    await assert.rejects(openNote({ ...forward, text: draft.cover + encodeFrame(parsed.frame, alphabet) }, password))
+    assert.equal(parseFrame(await seal({ ...input, hideLock: true }))?.hideLock, false)
+  })
+}
 
 test('validates visible cover, upper limits, nested payload and malformed values', async () => {
   for (const cover of [' ', '\u200b\u2060\ufe0f', '\ud83d', 'A'.repeat(MAX_BYTES), await seal(input)]) {

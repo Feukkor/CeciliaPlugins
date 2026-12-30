@@ -1,5 +1,5 @@
 import { defineMainPlugin } from '@acidify/cecilia-plugin-sdk/main'
-import { measure, NoteError, openNote, seal } from './codec.ts'
+import { canRead, measure, NoteError, openNote, seal } from './codec.ts'
 import type { Draft, OpenRequest, Result, SealRequest } from './wire.ts'
 
 async function guarded<T>(job: () => T | Promise<T>): Promise<Result<T>> {
@@ -19,6 +19,19 @@ export default defineMainPlugin({
 
     ctx.rpc.handle('status', () => guarded(async () => Boolean(await password())))
     ctx.rpc.handle('measure', (draft: Draft) => guarded(() => measure(draft)))
+    // Only one background PBKDF2 job at a time, leaving capacity for explicit opens.
+    let pending = Promise.resolve()
+    ctx.rpc.handle('canRead', (input: OpenRequest, signal) => {
+      const result = pending.then(() => guarded(async () => {
+        if (signal.aborted) return false
+        checkAccount(input.self)
+        const allowed = await canRead(input, await password())
+        checkAccount(input.self)
+        return !signal.aborted && allowed
+      }))
+      pending = result.then(() => {})
+      return result
+    })
     ctx.rpc.handle('seal', (input: SealRequest) => guarded(async () => {
       checkAccount(input.self)
       const text = await seal(input, input.locked ? await password() : undefined)

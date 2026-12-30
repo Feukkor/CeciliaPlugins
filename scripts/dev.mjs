@@ -8,7 +8,7 @@ import { validatePluginManifest } from '@acidify/cecilia-plugin-sdk/vite'
 // Keep partial builds away from Cecilia's directory watcher.
 const stage = '.dev-build'
 const target = 'dist'
-const inputs = new Set(['manifest.json', 'tsdown.config.ts', 'vite.config.ts', 'tsconfig.json'])
+const inputs = new Set(['manifest.json', 'icon.svg', 'tsdown.config.ts', 'vite.config.ts', 'tsconfig.json'])
 
 async function rebuild() {
   await buildMain({ outDir: stage, logLevel: 'error' })
@@ -17,7 +17,7 @@ async function rebuild() {
     build: { outDir: stage, emptyOutDir: false },
   })
   const manifest = validatePluginManifest(JSON.parse(await readFile(stage + '/manifest.json', 'utf8')))
-  const files = [manifest.main, manifest.renderer, manifest.styles, 'manifest.json']
+  const files = [manifest.main, manifest.renderer, manifest.styles, 'icon.svg', 'manifest.json']
   const changed = []
   await mkdir(target, { recursive: true })
   for (const name of files) {

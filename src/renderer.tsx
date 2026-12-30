@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   defineRendererPlugin, type ComposerToolbarContext, type MessageRowBubbleActionOverrides, type RendererExtensionContext,
 } from '@acidify/cecilia-plugin-sdk/renderer'
 import type { ChatMessage } from '@acidify/cecilia-plugin-sdk/model'
-import { Button, Chip, Dialog, Popover, Spinner, Stack, Switch, TextArea } from '@acidify/cecilia-plugin-sdk/ui'
-import { clean, MAX_BYTES, MAX_NOTE, type Draft, type Estimate, type Result } from './wire.ts'
-import { project, type Projection } from './bubble.ts'
+import { Button, Chip, Dialog, Popover, Spinner, Stack, Switch, TextArea, Tooltip, toast } from '@acidify/cecilia-plugin-sdk/ui'
+import { clean, MAX_BYTES, MAX_NOTE, parseFrame, type Draft, type Estimate, type OpenRequest, type Result } from './wire.ts'
+import { forwardedNote, project, type Projection } from './bubble.ts'
 import './styles.css'
 
 type Context = RendererExtensionContext
@@ -15,9 +15,9 @@ type Opened = { note: string, locked: boolean }
 // Older hosts expose +1 as a bubble action. Newer hosts provide a separate menu plugin.
 const legacyActions: MessageRowBubbleActionOverrides & { onPlusOne: false } = { onPlusOne: false }
 
-async function call<T>(ctx: Context, method: string, payload?: unknown): Promise<Result<T>> {
+async function call<T>(ctx: Context, method: string, payload?: unknown, signal?: AbortSignal): Promise<Result<T>> {
   try {
-    return await ctx.rpc.mutate<Result<T>>(method, payload)
+    return await ctx.rpc.mutate<Result<T>>(method, payload, { signal })
   } catch {
     return { error: '无法连接墨笺，请检查插件是否已启用。' }
   }
@@ -40,6 +40,7 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
   const [note, setNote] = useState('')
   const [available, setAvailable] = useState<boolean>()
   const [locked, setLocked] = useState(false)
+  const hideLock = locked && config.showLockWithoutPassphrase === false
   const [size, setSize] = useState<Result<Estimate>>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -66,14 +67,14 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
     if (!cover.trim() || !note.trim()) return
     let cancelled = false
     const timer = window.setTimeout(async () => {
-      const draft: Draft = { cover, note, alphabet }
+      const draft: Draft = { cover, note, alphabet, locked }
       const result = await call<Estimate>(ctx, 'measure', draft)
       if (!cancelled) setSize(result)
     }, 150)
     const cancel = () => { cancelled = true; window.clearTimeout(timer) }
     signal.addEventListener('abort', cancel, { once: true })
     return () => { cancel(); signal.removeEventListener('abort', cancel) }
-  }, [ctx, cover, note, alphabet, signal])
+  }, [ctx, cover, note, alphabet, signal, locked])
 
   const ready = available !== undefined && size && 'data' in size && size.data.fits
   const warning = error || (size && ('error' in size ? size.error : !size.data.fits ? '消息过长，请缩短后再发。' : ''))
@@ -84,7 +85,7 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
     setBusy(true)
     setError('')
     try {
-      const result = await call<string>(ctx, 'seal', { cover, note, alphabet, locked, self, peer })
+      const result = await call<string>(ctx, 'seal', { cover, note, alphabet, locked, hideLock, self, peer })
       if (!live.current || signal.aborted) return
       if ('error' in result) return setError(result.error)
       const active = ctx.workspace.getActiveChat()
@@ -121,7 +122,7 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
           )}
           <div className="inkfold-help">
             {available === undefined ? (error ? '' : '正在读取口令状态…') : locked
-              ? '接收方需设置相同口令，并在原会话中打开。'
+              ? (hideLock ? '仅口令匹配时显示小锁。' : '所有墨笺用户都能看到小锁。') + '持有口令的人也能在合并转发中阅读。'
               : '仅绑定会话和发信人。知道相关号码的人可解读，请勿用于保密。'}
           </div>
         </div>
@@ -162,23 +163,18 @@ function Tool({ ctx, composer, signal }: ToolProps) {
   )
 }
 
-function Reader({ ctx, message, text, account }: {
-  ctx: Context, message: ChatMessage, text: string, account?: number,
-}) {
+function Reader({ ctx, request }: { ctx: Context, request: OpenRequest }) {
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState<Result<Opened>>()
-  const { scene, uin } = message.peer
-  const sender = message.sender.uin
 
   useEffect(() => {
-    if (!open || !account) return
-    let cancelled = false
-    const request = { self: account, peer: { scene, uin }, sender, text }
-    void call<Opened>(ctx, 'open', request).then(value => {
-      if (!cancelled) setResult(value)
+    if (!open) return
+    const controller = new AbortController()
+    void call<Opened>(ctx, 'open', request, controller.signal).then(value => {
+      if (!controller.signal.aborted) setResult(value)
     })
-    return () => { cancelled = true }
-  }, [ctx, open, account, scene, uin, sender, text])
+    return () => controller.abort()
+  }, [ctx, open, request])
 
   function close() {
     setOpen(false)
@@ -192,7 +188,7 @@ function Reader({ ctx, message, text, account }: {
       {open && (
         <Dialog isOpen onClose={close} title="墨笺" className="inkfold-dialog"
           footer={<Button size="sm" variant="secondary" onPress={close}>收起</Button>}>
-          {!account ? <span>请先登录。</span> : !result ? <Spinner size="sm" /> :
+          {!result ? <Spinner size="sm" /> :
             'error' in result ? <div role="alert" className="inkfold-error">{result.error}</div> : (
               <Stack gap="sm">
                 <div className="inkfold-note" dir="auto">{result.data.note}</div>
@@ -207,9 +203,83 @@ function Reader({ ctx, message, text, account }: {
   )
 }
 
-function ReadSlot({ ctx, message, text }: { ctx: Context, message: ChatMessage, text: string }) {
-  const account = ctx.account.useAccount().self?.uin
-  return <Reader key={account} account={account} ctx={ctx} message={message} text={text} />
+function Hint() {
+  const label = '此消息包含加密内容'
+  return (
+    <Tooltip content={label}>
+      <Button size="sm" isIconOnly variant="ghost" className="inkfold-read inkfold-hint"
+        aria-label={label} onPress={() => toast(label)}><Lock /></Button>
+    </Tooltip>
+  )
+}
+
+async function verify(ctx: Context, request: OpenRequest, signal: AbortSignal) {
+  const result = await call<boolean>(ctx, 'canRead', request, signal)
+  return 'data' in result && result.data
+}
+
+function CheckedReader({ ctx, request, hideLock }: { ctx: Context, request: OpenRequest, hideLock: boolean }) {
+  const [valid, setValid] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void verify(ctx, request, controller.signal).then(ok => {
+      if (!controller.signal.aborted) setValid(ok)
+    })
+    return () => controller.abort()
+  }, [ctx, request])
+  if (valid) return <Reader ctx={ctx} request={request} />
+  return hideLock ? null : <Hint />
+}
+
+function ReadSlot({ ctx, message, text, forwarded = false }: {
+  ctx: Context, message: ChatMessage, text: string, forwarded?: boolean,
+}) {
+  const self = ctx.account.useAccount().self?.uin
+  const { scene, uin } = message.peer
+  const sender = message.sender.uin
+  const request = useMemo<OpenRequest | undefined>(() => !self ? undefined : forwarded
+    ? { self, text, forwarded: true }
+    : { self, text, peer: { scene, uin }, sender }, [self, text, forwarded, scene, uin, sender])
+  const frame = parseFrame(text)
+  if (!frame || !request) return null
+  if (forwarded && !frame.portable) return <Hint />
+  const key = JSON.stringify(request)
+  if (frame.hideLock || forwarded) {
+    return <CheckedReader key={key} ctx={ctx} request={request} hideLock={frame.hideLock} />
+  }
+  return <Reader key={key} ctx={ctx} request={request} />
+}
+
+// The preview may be truncated. Inspect the displayed bundle up to the first permitted hint.
+function ForwardHint({ ctx, resId, self, lifetime }: {
+  ctx: Context, resId: string, self: number, lifetime: AbortSignal,
+}) {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, lifetime])
+    async function inspect() {
+      const records = await ctx.chat.getForwardedMessages(resId, { signal })
+      for (const { segments } of records) {
+        if (signal.aborted) return
+        const note = forwardedNote(segments)
+        if (!note) continue
+        if (!note.hideLock || await verify(ctx, { self, text: note.text, forwarded: true }, signal)) {
+          if (!signal.aborted) setVisible(true)
+          return
+        }
+      }
+    }
+    // Expired or unavailable forwards must leave the native card usable.
+    void inspect().catch(() => {})
+    return () => controller.abort()
+  }, [ctx, resId, self, lifetime])
+  return visible ? <Hint /> : null
+}
+
+function CardSlot({ ctx, resId, lifetime }: { ctx: Context, resId: string, lifetime: AbortSignal }) {
+  const self = ctx.account.useAccount().self?.uin
+  return self ? <ForwardHint key={self + ':' + resId} ctx={ctx} resId={resId} self={self} lifetime={lifetime} /> : null
 }
 
 export default defineRendererPlugin({
@@ -244,10 +314,28 @@ export default defineRendererPlugin({
     ctx.slots.register('message.beside', {
       id: 'inkfold.read',
       when: ({ message, selecting, recalling }) =>
-        !selecting && !recalling && message.status === 'sent' && originals.has(message),
+        !selecting && !recalling && message.status === 'sent' &&
+        (originals.has(message) || message.segments.some(s => s.type === 'forward' && s.resId)),
       render: ({ message }) => {
         const text = originals.get(message)
-        return text && <ReadSlot key={message.id} ctx={ctx} message={message} text={text} />
+        if (text) return <ReadSlot key={message.id} ctx={ctx} message={message} text={text} />
+        const card = message.segments.find(s => s.type === 'forward')
+        return card?.resId && <CardSlot ctx={ctx} resId={card.resId} lifetime={lifetime.signal} />
+      },
+    })
+    // The static forward viewer skips message.beside but still runs segment
+    // renderers. Cecilia 0.29.2 uses a synthetic peer and sender in this view.
+    ctx.messages.registerSegmentRenderer({
+      id: 'inkfold.forward', segmentType: 'text',
+      match(segment, { message }) {
+        return !!message && message.status === 'sent' && message.peer.uin === 0 && message.sender.uin === 0 &&
+          segment.type === 'text' && /[\u2060\u2063]$/u.test(segment.text) &&
+          !!forwardedNote(message.segments)
+      },
+      render({ message, renderDefault }) {
+        const note = message && forwardedNote(message.segments)
+        if (!message || !note) return renderDefault()
+        return <>{renderDefault()}<ReadSlot ctx={ctx} message={message} text={note.text} forwarded /></>
       },
     })
     ctx.messages.registerInlineRule({ id: 'inkfold.clean-quotes', transformText: clean })

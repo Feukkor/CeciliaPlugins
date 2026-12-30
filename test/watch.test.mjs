@@ -12,7 +12,7 @@ test('watch builds both entries, CSS and manifest, surviving an invalid edit', a
   const file = name => join(cwd, name)
   const read = name => readFile(file(name), 'utf8')
   const write = (name, data) => writeFile(file(name), data)
-  for (const name of ['src', 'manifest.json', 'package.json', 'tsconfig.json', 'tsdown.config.ts', 'vite.config.ts']) {
+  for (const name of ['src', 'icon.svg', 'manifest.json', 'package.json', 'tsconfig.json', 'tsdown.config.ts', 'vite.config.ts']) {
     await cp(name, file(name), { recursive: true })
   }
   const child = spawn(process.execPath, [resolve('scripts/dev.mjs')], { cwd, windowsHide: true })
@@ -40,7 +40,11 @@ test('watch builds both entries, CSS and manifest, surviving an invalid edit', a
   }
   const ready = '[inkfold] ready'
   await waitFor(ready)
-  assert.deepEqual((await readdir(file('dist'))).sort(), ['main.mjs', 'manifest.json', 'renderer.mjs', 'styles.css'])
+  assert.deepEqual((await readdir(file('dist'))).sort(), ['icon.svg', 'main.mjs', 'manifest.json', 'renderer.mjs', 'styles.css'])
+  const icon = (await read('icon.svg')).replace('width="24"', 'width="22"')
+  await write('icon.svg', icon)
+  await waitFor(ready)
+  assert.equal(await read('dist/icon.svg'), icon)
   const original = await read('dist/main.mjs')
   const main = await read('src/main.ts')
   await write('src/main.ts', main + '\nexport const invalid = ;')

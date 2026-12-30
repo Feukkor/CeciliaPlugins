@@ -19,13 +19,14 @@ if (process.env.GITHUB_REF_TYPE === 'tag') {
 const archive = manifest.id + '-' + manifest.version + '.zip'
 const bytes = readFileSync(archive)
 const entries = unzipSync(bytes)
-const names = ['manifest.json', manifest.main, manifest.renderer, manifest.styles]
+const names = ['manifest.json', 'icon.svg', manifest.main, manifest.renderer, manifest.styles]
 assert.deepEqual(Object.keys(entries).sort(), names.sort())
 for (const name of names) {
   assert.ok(entries[name].length)
   assert.deepEqual(Buffer.from(entries[name]), readFileSync('dist/' + name))
 }
 assert.deepEqual(Buffer.from(entries['manifest.json']), readFileSync('manifest.json'))
+assert.deepEqual(Buffer.from(entries['icon.svg']), readFileSync('icon.svg'))
 const renderer = Buffer.from(entries[manifest.renderer]).toString()
 assert.match(renderer, /globalThis\.__CECILIA_SDK__/)
 assert.doesNotMatch(renderer, /(?:from\s*|import\s*\(?\s*|require\s*\(\s*)["'](?:react|@tanstack|@acidify|node:)/)

@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import { brotliCompressSync, brotliDecompressSync, constants } from 'node:zlib'
 import type { Peer } from '@acidify/cecilia-plugin-sdk/model'
 import {
-  clean, COMPAT, encodeFrame, estimate, IV, LOCKED, MAX_NOTE, MAX_BYTES, parseFrame,
+  clean, COMPAT, CONTEXT_BYTES, encodeFrame, estimate, HIDE_LOCK, IV, LOCKED, MAX_NOTE, MAX_BYTES, parseFrame, PORTABLE,
   TAG, VERSION, visible, type Draft, type OpenRequest, type SealRequest,
 } from './wire.ts'
 
@@ -29,7 +29,7 @@ function binding(peer: Peer, self: number, sender: number) {
   return 'inkfold/v1/friend/' + sender + '/' + (sender === self ? peer.uin : self)
 }
 
-function prepare({ cover, note, alphabet }: Draft) {
+function prepare({ cover, note, alphabet, locked }: Draft) {
   if (alphabet !== 'compact' && alphabet !== 'compat') throw new NoteError('未知的隐写方式。')
   if (typeof cover !== 'string' || cover.length > MAX_BYTES || !visible(cover) || clean(cover) !== cover) {
     throw new NoteError('请填写可见的普通明文，不能嵌套墨笺。')
@@ -58,7 +58,7 @@ function prepare({ cover, note, alphabet }: Draft) {
       }
     }
   }
-  return { format, payload, size: estimate(cover, payload.length, alphabet) }
+  return { format, payload, size: estimate(cover, payload.length + (locked ? CONTEXT_BYTES : 0), alphabet) }
 }
 
 export function measure(draft: Draft) {
@@ -76,21 +76,31 @@ function additionalData(scope: string, flags: number, cover: string) {
   return Buffer.from(JSON.stringify([scope, flags, cover.replace(/\r\n?/g, '\n')]))
 }
 
+// Forwarded records lack the original peer and sender. Keep their binding inside
+// the authenticated ciphertext so ordinary messages still check both IDs.
+const portableScope = 'inkfold/v2/passphrase'
+function contextId(scope: string) {
+  return createHash('sha256').update(scope).digest().subarray(0, CONTEXT_BYTES)
+}
+
 export async function seal(input: SealRequest, password?: string): Promise<string> {
-  const scope = binding(input.peer, input.self, input.self)
+  const original = binding(input.peer, input.self, input.self)
+  const scope = input.locked ? portableScope : original
   const { format, payload, size } = prepare(input)
   if (!size.fits) throw new NoteError('消息过长，请缩短文字或改用紧凑模式。')
   if (typeof input.locked !== 'boolean' || (input.locked && !password)) {
     throw new NoteError('共享口令不可用，请检查设置后重新打开。')
   }
-  const flags = VERSION | format | (input.locked ? LOCKED : 0) | (input.alphabet === 'compat' ? COMPAT : 0)
+  const version = input.locked ? PORTABLE | LOCKED | (input.hideLock ? HIDE_LOCK : 0) : VERSION
+  const flags = version | format | (input.alphabet === 'compat' ? COMPAT : 0)
   const nonce = randomBytes(IV)
   const key = await keyFor(scope, nonce, input.locked ? password : undefined)
   try {
     const cipher = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: TAG })
     cipher.setAAD(additionalData(scope, flags, input.cover))
     const frame = Buffer.concat([
-      Buffer.from([flags]), nonce, cipher.update(payload), cipher.final(), cipher.getAuthTag(),
+      Buffer.from([flags]), nonce, input.locked ? cipher.update(contextId(original)) : Buffer.alloc(0),
+      cipher.update(payload), cipher.final(), cipher.getAuthTag(),
     ])
     return input.cover + encodeFrame(frame, input.alphabet)
   } finally {
@@ -98,11 +108,13 @@ export async function seal(input: SealRequest, password?: string): Promise<strin
   }
 }
 
-export async function openNote(input: OpenRequest, password?: string) {
-  const scope = binding(input.peer, input.self, input.sender)
+async function authenticate(input: OpenRequest, password?: string) {
   const parsed = parseFrame(input.text)
   if (!parsed) throw new NoteError('墨笺不完整，可能有字符被过滤。')
-  const { frame, flags, locked, cover } = parsed
+  const { frame, flags, locked, cover, portable } = parsed
+  const original = input.forwarded ? undefined : binding(input.peer, input.self, input.sender)
+  const scope = portable ? portableScope : original
+  if (!scope) throw new NoteError('此消息包含加密内容，请在原会话中查看。')
   if (locked && !password) throw new NoteError('这张墨笺需要共享口令，请在插件设置中填写。')
   const nonce = Buffer.from(frame.subarray(1, 1 + IV))
   const key = await keyFor(scope, nonce, locked ? password : undefined)
@@ -111,16 +123,42 @@ export async function openNote(input: OpenRequest, password?: string) {
     cipher.setAAD(additionalData(scope, flags, cover))
     cipher.setAuthTag(frame.subarray(-TAG))
     const body = Buffer.concat([cipher.update(frame.subarray(1 + IV, -TAG)), cipher.final()])
-    // Authenticate first. Bound decompression even for authenticated, untrusted senders.
-    const raw = flags & BROTLI ? brotliDecompressSync(body, { maxOutputLength: MAX_NOTE }) : body
-    const note = new TextDecoder(flags & UTF16 ? 'utf-16le' : 'utf-8', { fatal: true, ignoreBOM: true }).decode(raw)
-    if (!note.trim() || Buffer.byteLength(note) > MAX_NOTE) throw new Error()
-    return { note, locked }
+    if (portable && original && !body.subarray(0, CONTEXT_BYTES).equals(contextId(original))) {
+      body.fill(0)
+      throw new Error()
+    }
+    return { body, flags, locked, portable }
   } catch {
     throw new NoteError(locked
       ? '验证失败，请检查共享口令和原始会话，或确认消息是否完整。'
       : '验证失败，发信人、会话或消息内容已改变。')
   } finally {
     key.fill(0)
+  }
+}
+
+export async function canRead(input: OpenRequest, password?: string) {
+  if (!password) return false
+  try {
+    const { body, locked } = await authenticate(input, password)
+    body.fill(0)
+    return locked
+  } catch {
+    return false
+  }
+}
+
+export async function openNote(input: OpenRequest, password?: string) {
+  const { body, flags, locked, portable } = await authenticate(input, password)
+  try {
+    const payload = portable ? body.subarray(CONTEXT_BYTES) : body
+    const raw = flags & BROTLI ? brotliDecompressSync(payload, { maxOutputLength: MAX_NOTE }) : payload
+    const note = new TextDecoder(flags & UTF16 ? 'utf-16le' : 'utf-8', { fatal: true, ignoreBOM: true }).decode(raw)
+    if (!note.trim() || Buffer.byteLength(note) > MAX_NOTE) throw new Error()
+    return { note, locked }
+  } catch {
+    throw new NoteError('墨笺内容损坏，无法读取。')
+  } finally {
+    body.fill(0)
   }
 }

@@ -5,9 +5,13 @@ export type Draft = {
   cover: string
   note: string
   alphabet: Alphabet
+  locked?: boolean
 }
-export type SealRequest = Draft & { peer: Peer, self: number, locked: boolean }
-export type OpenRequest = { peer: Peer, self: number, sender: number, text: string }
+export type SealRequest = Draft & { peer: Peer, self: number, locked: boolean, hideLock?: boolean }
+export type OpenRequest = { self: number, text: string } & (
+  | { forwarded?: false, peer: Peer, sender: number }
+  | { forwarded: true }
+)
 export type Estimate = { symbols: number, bytes: number, fits: boolean }
 export type Result<T> = { data: T } | { error: string }
 
@@ -20,6 +24,9 @@ export const OVERHEAD = 1 + IV + TAG
 export const LOCKED = 4
 export const COMPAT = 8
 export const VERSION = 0x10
+export const PORTABLE = 0x20
+export const HIDE_LOCK = 0x40
+export const CONTEXT_BYTES = 16
 
 // Delimiters keep variation selectors and joiners apart from visible graphemes.
 // The two alphabets have independent markers so a filter affecting one needn't affect both.
@@ -79,8 +86,12 @@ export function parseFrame(text: string) {
     }
   }
   const flags = bytes[0]
-  if (bytes.length <= OVERHEAD || (flags & 0xf0) !== VERSION || Boolean(flags & COMPAT) !== (mode === 'compat')) return
-  return { cover, flags, locked: Boolean(flags & LOCKED), frame: Uint8Array.from(bytes) }
+  const locked = Boolean(flags & LOCKED)
+  const header = flags & 0xf0
+  const portable = locked && (header & ~HIDE_LOCK) === PORTABLE
+  if (!portable && header !== VERSION) return
+  if (bytes.length <= OVERHEAD + (portable ? CONTEXT_BYTES : 0) || Boolean(flags & COMPAT) !== (mode === 'compat')) return
+  return { cover, flags, locked, portable, hideLock: Boolean(flags & HIDE_LOCK), frame: Uint8Array.from(bytes) }
 }
 
 export function visible(text: string): boolean {

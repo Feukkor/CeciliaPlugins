@@ -14,6 +14,10 @@ const { createRoot } = await import('react-dom/client')
 
 function wrapper({ children }) { return h('div', null, children) }
 const ui = {
+  Tabs: props => h('div', { role: 'tablist' }, props.items.map(item => h('button', {
+    key: item.id, role: 'tab', 'aria-selected': item.id === props.selectedKey,
+    onClick: () => props.onSelectionChange(item.id),
+  }, item.label))),
   Chip: wrapper, Stack: wrapper, Tooltip: wrapper, Spinner: () => h('span', null, '…'),
   Button: props => h('button', {
     'aria-label': props['aria-label'], onClick: props.onPress, disabled: props.isDisabled,
@@ -28,7 +32,7 @@ const ui = {
   Switch: props => h('input', { type: 'checkbox', checked: props.isSelected, onChange: e => props.onChange(e.target.checked) }),
   Dialog: props => h('article', null, props.children, props.footer),
 }
-globalThis.__CECILIA_SDK__ = { React, h, jsxRuntime, ui, version: 1 }
+globalThis.__CECILIA_SDK__ = { React, h, jsxRuntime, ui, version: 1, toast: () => {} }
 const { default: renderer } = await import('../dist/renderer.mjs')
 const root = createRoot(document.querySelector('#root'))
 
@@ -54,12 +58,20 @@ function mockHost() {
       onBeforeSend: value => register('before', value),
     },
     slots: { register },
+    menus: { register },
+    overlays: {
+      open(key, render) { root.render(render({ close: () => root.render(null) })) },
+      close() {},
+    },
     config: { useConfig: () => ({ alphabet: 'compact' }) },
     account: {
       getSelf: () => ({ uin: self }),
       useAccount: () => ({ self: { uin: self }, online: true }),
     },
-    rpc: { mutate: async (method, payload, options) => handlers.get(method)(payload, options?.signal ?? new AbortController().signal) },
+    rpc: { mutate: async (method, payload, options) => {
+      const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+      return clone(await handlers.get(method)(clone(payload), options?.signal ?? new AbortController().signal))
+    } },
     chat: { send: async (dest, content, options) => {
       const result = entries.get('before')({ peer: dest, content, source: options.source })
       outgoing.push({ peer: dest, sender: { uin: self }, status: 'sent', id: 1, segments: result.content ?? content })
@@ -74,6 +86,7 @@ function mockHost() {
     set password(v) { password = v },
     async activate() {
       await main.activate({
+        media: { read: (...args) => context.media.read(...args) },
         rpc: { handle: (name, handler) => handlers.set(name, handler) },
         secrets: { get: async key => { assert.equal(key, 'passphrase'); return password } },
         account: { getStatus: () => ({ uin: self }) },
@@ -164,8 +177,8 @@ test('built SDK modules / toolbar to recipient, default copy and reveal on deman
   assert.ok(!body().includes(note))
   await host.unmount()
   await host.activate()
-  assert.equal(host.handlers.size, 5)
-  assert.equal(host.entries.size, 6)
+  assert.equal(host.handlers.size, 8)
+  assert.equal(host.entries.size, 7)
   await host.unmount()
 })
 
@@ -271,6 +284,184 @@ test('sender can suppress unmatched locks, including card and static forwarded d
     assert.equal(notices.pop(), '此消息包含加密内容')
     assert.ok(!document.querySelector('article'))
     host.password = password
+  }
+  await host.unmount()
+})
+
+async function choose(label, file) {
+  const input = document.querySelector('input[aria-label="' + label + '"]')
+  Object.defineProperty(input, 'files', { value: [file], configurable: true })
+  await act(async () => input.dispatchEvent(new window.Event('change', { bubbles: true })))
+}
+
+test('built PNG UI / send to a group, on-demand media, local fallback, preview and save', async () => {
+  const host = mockHost()
+  host.password = 'only used in test'
+  const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  await host.activate()
+  await host.showTool()
+  await click('写墨笺')
+  await fill('公开文字', '草稿保留')
+  await click('图片')
+  assert.equal(document.querySelector('input[aria-label="加密附件"]').accept, '')
+  await choose('公开封面（PNG）', new File([cover], 'base.png'))
+  await choose('加密附件', new File(['hidden text'], '消息.txt'))
+  await click('文字')
+  assert.equal(document.querySelector('textarea').value, '草稿保留')
+  await click('图片')
+  assert.equal(button('图片').getAttribute('aria-selected'), 'true')
+  await click('加密发送')
+  await waitFor(() => host.outgoing.length === 1)
+  const [message] = host.outgoing
+  const [image] = message.segments
+  assert.equal(image.format, 'png')
+  assert.equal(image.type, 'image')
+  assert.ok(!Buffer.from(image.data).includes('hidden text'))
+  host.self = 10002
+  const menu = host.entries.get('menu.message')
+  const item = { type: 'image', fileId: 'one' }
+  message.segments = [item]
+  let reads = 0
+  host.context.media = { read: async (target, options) => {
+    assert.deepEqual(target, item)
+    assert.equal(options.maxBytes, 30000000)
+    if (++reads > 1) throw new Error('simulated host ceiling')
+    return { data: image.data }
+  } }
+  assert.ok(menu.when({ message, image: item }))
+  assert.equal(reads, 0)
+  const imageId = (await import('node:crypto')).createHash('sha256').update(image.data).digest('hex').slice(0, 16)
+  const failed = await host.context.rpc.mutate('readPng', {
+    self: 10002, peer: message.peer, sender: 99999, png: Buffer.from(image.data).toString('base64'),
+  })
+  assert.match(failed.error, /P01/)
+  assert.deepEqual(failed.report, { imageId, imageBytes: image.data.length })
+  assert.ok(!failed.data && !JSON.stringify(failed).includes('hidden text'))
+  await act(async () => menu.onAction({ message, image: item }))
+  await waitFor(() => body().includes('hidden text'))
+  assert.ok(body().includes(imageId))
+  await click('图片解密自检')
+  await waitFor(() => body().includes('公开样本自检通过'))
+  assert.equal(reads, 1)
+  assert.equal(document.querySelector('a').download, '消息.txt')
+  await click('收起')
+  assert.ok(!body().includes('hidden text'))
+  await act(async () => menu.onAction({ message }))
+  await waitFor(() => body().includes('手动选择'))
+  await choose('选择原图（PNG）', new File([image.data], 'download.png'))
+  await waitFor(() => body().includes('hidden text'))
+  await click('收起')
+  await host.unmount()
+})
+
+test('independent group clients / same image, context and sender with distinct credential stores', async () => {
+  const a = mockHost()
+  const b = mockHost()
+  b.self = 10002
+  await a.activate()
+  await b.activate()
+  const peer = { scene: 'group', uin: 99001 }
+  const cover = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const pass = 'test-only / café 🌙'
+  a.password = pass
+  b.password = pass
+  const file = { name: '附件.txt', data: Buffer.from('group test').toString('base64') }
+  const image = (await a.context.rpc.mutate('packPng', { self: 10001, peer, png: cover, file })).data
+  const input = { sender: 10001, peer, png: image.data }
+  const fromA = await a.context.rpc.mutate('readPng', { ...input, self: 10001 })
+  const fromB = () => b.context.rpc.mutate('readPng', { ...input, self: 10002 })
+  assert.deepEqual(await fromB(), fromA)
+  assert.equal(fromA.data.data, file.data)
+  b.password = pass.normalize('NFD')
+  const failed = await fromB()
+  assert.match(failed.error, /P01/)
+  assert.deepEqual(failed.report, fromA.report)
+  b.password = undefined
+  assert.deepEqual(await b.context.rpc.mutate('checkPng'), { data: true })
+  b.password = pass
+  assert.deepEqual(await fromB(), fromA)
+  await a.unmount()
+  await b.unmount()
+})
+
+test('PNG UI / no password fallback, switch-chat guard, media preview and URL cleanup', async () => {
+  const host = mockHost()
+  await host.activate()
+  await host.showTool()
+  await click('写墨笺')
+  await click('图片')
+  assert.match(body(), /填写共享口令/)
+  assert.ok(button('加密发送').disabled)
+  await click('取消')
+  host.password = 'test'
+  await click('写墨笺')
+  await click('图片')
+  const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  await choose('公开封面（PNG）', new File([cover], 'cover.png'))
+  await choose('加密附件', new File([cover], 'test.png'))
+  host.peer = { scene: 'group', uin: 10000 }
+  await click('加密发送')
+  await waitFor(() => body().includes('已停止发送'))
+  assert.equal(host.outgoing.length, 0)
+  await click('取消')
+  const peer = { scene: 'group', uin: 9090 }
+  const item = { type: 'image', fileId: 'abc' }
+  const message = { id: 2, peer, sender: { uin: 10001 }, segments: [item], status: 'sent' }
+  for (const [name, tag] of [['test.png', 'img'], ['test.wav', 'audio'], ['movie.WEBM', 'video']]) {
+    const bytes = Buffer.alloc(27000, 71)
+    const { data } = await host.context.rpc.mutate('packPng', {
+      self: 10001, peer, png: cover.toString('base64'), file: { name, data: bytes.toString('base64') },
+    })
+    host.context.media = { read: async () => ({ data: Buffer.from(data.data, 'base64') }) }
+    await act(async () => host.entries.get('menu.message').onAction({ message }))
+    await waitFor(() => document.querySelector('a'))
+    const url = document.querySelector('a').href
+    assert.equal(document.querySelector('a').download, name)
+    assert.deepEqual(Buffer.from(await (await fetch(url)).arrayBuffer()), bytes)
+    if (tag === 'img') {
+      assert.equal(document.querySelector('img').src, url)
+      await act(async () => document.querySelector('img').dispatchEvent(new window.Event('error')))
+    } else {
+      assert.equal(!!document.querySelector('canvas'), tag === 'video')
+      await click(tag === 'video' ? '预览视频' : '试听音频')
+    }
+    await waitFor(() => body().includes('无法预览'))
+    assert.equal(document.querySelector('a').href, url)
+    await click('收起')
+    await assert.rejects(fetch(url))
+  }
+  await host.unmount()
+})
+
+test('download remains available for binary, markup, extensionless and empty files', async () => {
+  const host = mockHost()
+  host.password = 'test'
+  await host.activate()
+  const peer = { scene: 'group', uin: 9090 }
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const message = { id: 3, peer, sender: { uin: 10001 }, segments: [{ type: 'image', fileId: 'local' }], status: 'sent' }
+  for (const [name, bytes] of [
+    ['archive.zip', Buffer.from([80, 75, 3, 4, 0, 255])],
+    ['README', Buffer.from('A'.repeat(70000))],
+    ['empty.dat', Buffer.alloc(0)],
+    ['notes.html', Buffer.from('<img src="test">')],
+    ['drawing.svg', Buffer.from('<svg><text>hi</text></svg>')],
+  ]) {
+    const file = { name, data: bytes.toString('base64') }
+    const { data } = await host.context.rpc.mutate('packPng', { self: 10001, peer, png, file })
+    host.context.media = { read: async () => ({ data: Buffer.from(data.data, 'base64') }) }
+    await act(async () => host.entries.get('menu.message').onAction({ message }))
+    await waitFor(() => document.querySelector('a'))
+    const link = document.querySelector('a')
+    assert.equal(link.download, name)
+    assert.equal(document.querySelector('article img, article svg, article iframe, article script'), null)
+    if (name === 'README') assert.equal(document.querySelector('pre').textContent.length, 65536)
+    if (name === 'notes.html') assert.equal(document.querySelector('pre').textContent, bytes.toString())
+    const saved = await fetch(link.href)
+    assert.equal(saved.headers.get('Content-Type'), 'application/octet-stream')
+    assert.deepEqual(Buffer.from(await saved.arrayBuffer()), bytes)
+    await click('收起')
+    await assert.rejects(fetch(link.href))
   }
   await host.unmount()
 })

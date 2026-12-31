@@ -41,10 +41,6 @@
   line-height: 1.6;
   padding: .625rem .75rem;
 }
-.inkfold-write .inkfold-secret textarea::placeholder {
-  color: var(--surface);
-  opacity: .75;
-}
 .inkfold-security { display: grid; gap: .375rem; }
 .inkfold-help,
 .inkfold-error {
@@ -63,3 +59,47 @@
   overflow: auto;
   padding: 1rem;
 }
+.inkfold-file {
+  display: grid;
+  gap: .375rem;
+  padding: .75rem;
+  background: var(--default);
+  border-radius: .75rem;
+  color: var(--foreground);
+  font-size: .8125rem;
+}
+.inkfold-file input { inline-size: 100%; min-inline-size: 0; font: inherit; text-overflow: ellipsis; }
+.inkfold-file input::file-selector-button {
+  border: none;
+  padding: .375rem .625rem;
+  border-radius: .5rem;
+  background: var(--surface);
+  color: var(--foreground);
+  cursor: pointer;
+}
+.inkfold-filename { min-inline-size: 0; overflow-wrap: anywhere; user-select: text; }
+.inkfold-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .375rem .875rem; }
+.inkfold-details dd { margin: 0; color: var(--foreground); }
+.inkfold-details code { font-family: var(--font-mono, monospace); }
+.inkfold-preview { max-block-size: 42vh; inline-size: 100%; object-fit: contain; }
+.inkfold-save {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-weight: 600;
+  padding: .5rem .75rem;
+  background: var(--accent-soft);
+  color: var(--accent-soft-foreground);
+  border-radius: .5rem;
+}
+.inkfold-text-preview {
+  max-block-size: 38vh;
+  margin: 0;
+  font-size: .8125rem;
+  tab-size: 4;
+}
+.inkfold-filename summary { cursor: pointer; padding-block: .375rem; }
+.inkfold-save:hover { text-decoration: underline; }
+.inkfold-save:focus-visible,
+.inkfold-file input:focus-visible,
+.inkfold-filename summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.inkfold-write [hidden], .inkfold-preview[hidden] { display: none; }

@@ -3,40 +3,40 @@
   "apiVersion": 1,
   "id": "inkfold",
   "name": "墨笺",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minCeciliaVersion": "0.29.2",
   "author": "Feukkor",
   "update": {
     "provider": "github-release",
     "repo": "Feukkor/cecilia-inkfold"
   },
-  "description": "在普通聊天文字中夹带一张加密短笺。点击气泡旁的锁查看，复制气泡只保留明文。",
+  "description": "在文字中隐藏短笺，用 PNG 发送加密附件。",
   "main": "main.mjs",
   "renderer": "renderer.mjs",
   "styles": "styles.css",
-  "permissions": ["chat:read", "chat:write", "secrets"],
+  "permissions": ["chat:read", "chat:write", "secrets", "media:read"],
   "defaultConfig": { "alphabet": "compact", "showLockWithoutPassphrase": true },
   "configSchema": {
     "passphrase": {
       "type": "secret",
-      "title": "共享口令（可选）",
-      "description": "保存后发送时默认使用，适用于所有聊天。请通过其他安全渠道约定高强度随机口令。更换后，旧笺需恢复原口令才能读取。",
-      "placeholder": "留空时仅绑定会话与发信人"
+      "title": "共享口令",
+      "description": "所有会话共用，发图必填。修改后点「保存」，旧笺仍需原口令。",
+      "placeholder": "输入双方约定的口令"
     },
     "showLockWithoutPassphrase": {
       "type": "boolean",
-      "title": "向口令不匹配的人显示小锁",
-      "description": "仅影响此后用共享口令发送的墨笺。关闭后，对方未设口令或口令错误时不显示锁和转发提示。旧版插件仍可能显示锁。",
+      "title": "口令不匹配时显示小锁",
+      "description": "仅影响之后发送的口令文字笺及其转发提示。",
       "default": true
     },
     "alphabet": {
       "type": "enum",
-      "title": "默认隐写方式",
-      "description": "若对方看不到锁或提示数据不完整，切换到兼容模式后重新发送。接收时自动识别。",
+      "title": "文字隐写方式",
+      "description": "对方收不到完整文字笺时，改用兼容模式重发。",
       "default": "compact",
       "options": [
-        { "value": "compact", "label": "紧凑 · 变体选择符" },
-        { "value": "compat", "label": "兼容 · 零宽字符" }
+        { "value": "compact", "label": "紧凑" },
+        { "value": "compat", "label": "兼容" }
       ]
     }
   }

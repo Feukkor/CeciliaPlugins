@@ -3,9 +3,11 @@ import {
   defineRendererPlugin, type ComposerToolbarContext, type MessageRowBubbleActionOverrides, type RendererExtensionContext,
 } from '@acidify/cecilia-plugin-sdk/renderer'
 import type { ChatMessage } from '@acidify/cecilia-plugin-sdk/model'
-import { Button, Chip, Dialog, Popover, Spinner, Stack, Switch, TextArea, Tooltip, toast } from '@acidify/cecilia-plugin-sdk/ui'
+import { Button, Dialog, Popover, Spinner, Stack, Switch, Tabs, TextArea, Tooltip, toast } from '@acidify/cecilia-plugin-sdk/ui'
 import { clean, MAX_BYTES, MAX_NOTE, parseFrame, type Draft, type Estimate, type OpenRequest, type Result } from './wire.ts'
 import { forwardedNote, project, type Projection } from './bubble.ts'
+import { call } from './rpc.ts'
+import { PictureWriter, registerPictureMenu } from './picture.tsx'
 import './styles.css'
 
 type Context = RendererExtensionContext
@@ -14,14 +16,6 @@ type Opened = { note: string, locked: boolean }
 
 // Older hosts expose +1 as a bubble action. Newer hosts provide a separate menu plugin.
 const legacyActions: MessageRowBubbleActionOverrides & { onPlusOne: false } = { onPlusOne: false }
-
-async function call<T>(ctx: Context, method: string, payload?: unknown, signal?: AbortSignal): Promise<Result<T>> {
-  try {
-    return await ctx.rpc.mutate<Result<T>>(method, payload, { signal })
-  } catch {
-    return { error: '无法连接墨笺，请检查插件是否已启用。' }
-  }
-}
 
 function Lock({ className }: { className?: string }) {
   return (
@@ -35,6 +29,7 @@ function Lock({ className }: { className?: string }) {
 
 function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: number, close: () => void }) {
   const config = ctx.config.useConfig()
+  const [picture, setPicture] = useState(false)
   const alphabet = config.alphabet === 'compat' ? 'compat' : 'compact'
   const [cover, setCover] = useState('')
   const [note, setNote] = useState('')
@@ -45,8 +40,10 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const live = useRef(false)
+  const panel = useRef<HTMLDivElement>(null)
   const sending = useRef(false)
   const peer = composer.peer
+  useEffect(() => { panel.current?.querySelector('textarea')?.focus({ preventScroll: true }) }, [])
 
   useEffect(() => {
     live.current = true
@@ -106,39 +103,47 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
   }
 
   return (
-    <div className="inkfold-write">
+    <div className="inkfold-write" ref={panel}>
       <Stack gap="md">
         <Stack direction="horizontal" align="center" justify="between">
-          <strong>写墨笺</strong>
-          <Chip size="sm" variant="soft">{alphabet === 'compact' ? '紧凑' : '兼容'}</Chip>
+          <Tabs size="sm" aria-label="墨笺载体" selectedKey={picture ? 'picture' : 'text'}
+            onSelectionChange={key => { if (!busy) setPicture(key === 'picture') }}
+            items={[{ id: 'text', label: '文字' }, { id: 'picture', label: '图片' }]} />
+          {!picture && <span className="inkfold-help">{alphabet === 'compact' ? '紧凑模式' : '兼容模式'}</span>}
         </Stack>
-        <TextArea rows={2} label="公开文字" placeholder="所有人都能看到" value={cover}
-          isDisabled={busy} onChange={value => setCover(value.slice(0, MAX_BYTES + 1))} />
-        <TextArea rows={3} label="隐藏内容" placeholder="打开墨笺后才能看到" value={note}
-          isDisabled={busy} className="inkfold-secret" onChange={value => setNote(value.slice(0, MAX_NOTE + 1))} />
-        <div className="inkfold-security">
-          {available && (
-            <Switch size="sm" isSelected={locked} onChange={setLocked} isDisabled={busy}>使用共享口令</Switch>
-          )}
-          <div className="inkfold-help">
-            {available === undefined ? (error ? '' : '正在读取口令状态…') : locked
-              ? (hideLock ? '仅口令匹配时显示小锁。' : '所有墨笺用户都能看到小锁。') + '持有口令的人也能在合并转发中阅读。'
-              : '仅绑定会话和发信人。知道相关号码的人可解读，请勿用于保密。'}
+        {!picture && <Stack gap="md">
+          <TextArea rows={2} label="公开文字" value={cover}
+            isDisabled={busy} onChange={value => setCover(value.slice(0, MAX_BYTES + 1))} />
+          <TextArea rows={3} label="隐藏内容" value={note}
+            isDisabled={busy} className="inkfold-secret" onChange={value => setNote(value.slice(0, MAX_NOTE + 1))} />
+          <div className="inkfold-security">
+            {available && (
+              <Switch size="sm" isSelected={locked} onChange={setLocked} isDisabled={busy}>使用共享口令</Switch>
+            )}
+            <div className="inkfold-help">
+              {available === undefined ? (error ? '' : '读取口令中…') : locked
+                ? (hideLock ? '仅口令匹配时显示小锁。' : '') + '持有口令的人也能阅读合并转发。'
+                : '未使用口令，知道会话和发信人号码即可读取。'}
+            </div>
           </div>
-        </div>
-        {warning && <div role="alert" className="inkfold-error">{warning}</div>}
-        <Stack direction="horizontal" align="center" justify="between" gap="sm">
-          <span className="inkfold-help" aria-live="polite">
-            {size && 'data' in size
-              ? <>共 {size.data.symbols} 个字符<br />≤ {size.data.bytes} / {MAX_BYTES} 字节</>
-              : '关闭后清空草稿'}
-          </span>
-          <Stack direction="horizontal" gap="xs">
-            <Button size="sm" variant="ghost" onPress={close} isDisabled={busy}>取消</Button>
-            <Button size="sm" variant="primary" isDisabled={!ready || busy || composer.disabled}
-              isPending={busy} onPress={() => void send()}>加密发送</Button>
+          {warning && <div role="alert" className="inkfold-error">{warning}</div>}
+          <Stack direction="horizontal" align="center" justify="between" gap="sm">
+            <span className="inkfold-help" aria-live="polite">
+              {size && 'data' in size
+                ? <>{size.data.symbols} 个字符<br />≤ {size.data.bytes} / {MAX_BYTES} 字节</>
+                : '关闭后清空草稿'}
+            </span>
+            <Stack direction="horizontal" gap="xs">
+              <Button size="sm" variant="ghost" onPress={close} isDisabled={busy}>取消</Button>
+              <Button size="sm" variant="primary" isDisabled={!ready || busy || composer.disabled}
+                isPending={busy} onPress={() => void send()}>加密发送</Button>
+            </Stack>
           </Stack>
-        </Stack>
+        </Stack>}
+        <div hidden={!picture}>
+          <PictureWriter ctx={ctx} composer={composer} signal={signal} self={self} available={available}
+            statusError={available === undefined ? error : ''} busy={busy} setBusy={setBusy} close={close} />
+        </div>
       </Stack>
     </div>
   )
@@ -193,7 +198,7 @@ function Reader({ ctx, request }: { ctx: Context, request: OpenRequest }) {
               <Stack gap="sm">
                 <div className="inkfold-note" dir="auto">{result.data.note}</div>
                 <div className="inkfold-help">
-                  {result.data.locked ? '共享口令 · 已通过验证' : '仅绑定会话和发信人 · 未使用共享口令'}
+                  {result.data.locked ? '共享口令验证通过' : '未使用共享口令'}
                 </div>
               </Stack>
             )}
@@ -286,6 +291,7 @@ export default defineRendererPlugin({
   activate(ctx) {
     const lifetime = new AbortController()
     ctx.subscriptions.add(() => lifetime.abort())
+    registerPictureMenu(ctx, lifetime.signal)
     const projections = new WeakMap<ChatMessage, Projection>()
     const originals = new WeakMap<ChatMessage, string>()
     ctx.composer.registerToolbarButton({

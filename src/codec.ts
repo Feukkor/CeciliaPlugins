@@ -17,7 +17,7 @@ function checkId(value: number) {
   if (!Number.isSafeInteger(value) || value <= 0) throw new NoteError('无法确认 QQ 号或会话。')
 }
 
-function binding(peer: Peer, self: number, sender: number) {
+export function binding(peer: Peer, self: number, sender: number) {
   checkId(self)
   checkId(sender)
   checkId(peer.uin)
@@ -32,10 +32,10 @@ function binding(peer: Peer, self: number, sender: number) {
 function prepare({ cover, note, alphabet, locked }: Draft) {
   if (alphabet !== 'compact' && alphabet !== 'compat') throw new NoteError('未知的隐写方式。')
   if (typeof cover !== 'string' || cover.length > MAX_BYTES || !visible(cover) || clean(cover) !== cover) {
-    throw new NoteError('请填写可见的普通明文，不能嵌套墨笺。')
+    throw new NoteError('请填写公开文字，不能嵌套墨笺。')
   }
-  if (typeof note !== 'string' || !note.trim() || !note.isWellFormed()) throw new NoteError('请填写密文内容。')
-  if (Buffer.byteLength(note) > MAX_NOTE) throw new NoteError('密文原文最多 4096 字节，请分开发送。')
+  if (typeof note !== 'string' || !note.trim() || !note.isWellFormed()) throw new NoteError('请填写隐藏内容。')
+  if (Buffer.byteLength(note) > MAX_NOTE) throw new NoteError('隐藏内容最多 4096 字节，请分开发送。')
   const utf8 = Buffer.from(note)
   const wide = Buffer.from(note, 'utf16le')
   let payload = utf8
@@ -65,7 +65,7 @@ export function measure(draft: Draft) {
   return prepare(draft).size
 }
 
-async function keyFor(scope: string, nonce: Buffer, password?: string) {
+export async function keyFor(scope: string, nonce: Buffer, password?: string) {
   const salt = Buffer.concat([Buffer.from(scope + '\0'), nonce])
   if (password) return derive(password, salt, 600_000, 32, 'sha256')
   // Public-context mode is intentionally readable by anyone who knows the IDs.
@@ -130,7 +130,7 @@ async function authenticate(input: OpenRequest, password?: string) {
     return { body, flags, locked, portable }
   } catch {
     throw new NoteError(locked
-      ? '验证失败，请检查共享口令和原始会话，或确认消息是否完整。'
+      ? '验证失败，请核对共享口令、会话和消息内容。'
       : '验证失败，发信人、会话或消息内容已改变。')
   } finally {
     key.fill(0)

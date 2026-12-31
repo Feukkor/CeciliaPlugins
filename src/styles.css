@@ -32,6 +32,46 @@
   font-family: var(--font-ui);
 }
 .inkfold-write textarea { resize: vertical; }
+.inkfold-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.inkfold-pane {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+}
+.inkfold-pane[data-inactive] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.inkfold-status {
+  flex: 1 1 auto;
+  display: grid;
+  gap: .375rem;
+  min-inline-size: 0;
+}
+.inkfold-status-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.inkfold-meter {
+  block-size: .25rem;
+  border-radius: 9999px;
+  background: var(--default);
+  overflow: hidden;
+}
+.inkfold-meter-fill {
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: inline-size 160ms ease-out, background-color 160ms ease-out;
+}
+.inkfold-meter-fill[data-over] { background: var(--danger); }
+@media (prefers-reduced-motion: reduce) {
+  .inkfold-meter-fill { transition: none; }
+}
+.inkfold-actions { flex-shrink: 0; }
 .inkfold-write .inkfold-secret textarea,
 .inkfold-note {
   background: var(--foreground);
@@ -102,4 +142,4 @@
 .inkfold-save:focus-visible,
 .inkfold-file input:focus-visible,
 .inkfold-filename summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.inkfold-write [hidden], .inkfold-preview[hidden] { display: none; }
+.inkfold-preview[hidden] { display: none; }

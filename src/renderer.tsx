@@ -7,7 +7,7 @@ import { Button, Dialog, Popover, Spinner, Stack, Switch, Tabs, TextArea, Toolti
 import { clean, MAX_BYTES, MAX_NOTE, parseFrame, type Draft, type Estimate, type OpenRequest, type Result } from './wire.ts'
 import { forwardedNote, project, type Projection } from './bubble.ts'
 import { call } from './rpc.ts'
-import { PictureWriter, registerPictureMenu } from './picture.tsx'
+import { usePictureWriter, registerPictureMenu } from './picture.tsx'
 import './styles.css'
 
 type Context = RendererExtensionContext
@@ -37,6 +37,7 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
   const [locked, setLocked] = useState(false)
   const hideLock = locked && config.showLockWithoutPassphrase === false
   const [size, setSize] = useState<Result<Estimate>>()
+  const [measuring, setMeasuring] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const live = useRef(false)
@@ -60,21 +61,45 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
   }, [ctx])
 
   useEffect(() => {
-    setSize(undefined)
-    if (!cover.trim() || !note.trim()) return
+    if (!cover.trim() || !note.trim()) {
+      setSize(undefined)
+      setMeasuring(false)
+      return
+    }
+    setMeasuring(true)
     let cancelled = false
     const timer = window.setTimeout(async () => {
       const draft: Draft = { cover, note, alphabet, locked }
       const result = await call<Estimate>(ctx, 'measure', draft)
-      if (!cancelled) setSize(result)
+      if (!cancelled) {
+        setSize(result)
+        setMeasuring(false)
+      }
     }, 150)
     const cancel = () => { cancelled = true; window.clearTimeout(timer) }
     signal.addEventListener('abort', cancel, { once: true })
     return () => { cancel(); signal.removeEventListener('abort', cancel) }
   }, [ctx, cover, note, alphabet, signal, locked])
 
-  const ready = available !== undefined && size && 'data' in size && size.data.fits
+  const ready = available !== undefined && !measuring && size && 'data' in size && size.data.fits
   const warning = error || (size && ('error' in size ? size.error : !size.data.fits ? '消息过长，请缩短后再发。' : ''))
+  const pic = usePictureWriter({
+    ctx, composer, signal, self, available,
+    statusError: available === undefined ? error : '', busy, setBusy, close,
+  })
+  const textStatus = size && 'data' in size ? {
+    text: `≤ ${size.data.bytes} / ${MAX_BYTES} 字节`,
+    title: `${size.data.symbols} 个字符`,
+    ratio: size.data.bytes / MAX_BYTES,
+    over: !size.data.fits,
+  } : {
+    text: '关闭后清空草稿',
+    title: undefined,
+    ratio: 0,
+    over: false,
+  }
+  const status = picture ? pic.status : textStatus
+  const percent = Math.min(100, Math.max(0, status.ratio * 100))
 
   async function send() {
     if (!ready || sending.current || composer.disabled || signal.aborted) return
@@ -111,39 +136,51 @@ function WritePanel({ ctx, composer, signal, self, close }: ToolProps & { self: 
             items={[{ id: 'text', label: '文字' }, { id: 'picture', label: '图片' }]} />
           {!picture && <span className="inkfold-help">{alphabet === 'compact' ? '紧凑模式' : '兼容模式'}</span>}
         </Stack>
-        {!picture && <Stack gap="md">
-          <TextArea rows={2} label="公开文字" value={cover}
-            isDisabled={busy} onChange={value => setCover(value.slice(0, MAX_BYTES + 1))} />
-          <TextArea rows={3} label="隐藏内容" value={note}
-            isDisabled={busy} className="inkfold-secret" onChange={value => setNote(value.slice(0, MAX_NOTE + 1))} />
-          <div className="inkfold-security">
-            {available && (
-              <Switch size="sm" isSelected={locked} onChange={setLocked} isDisabled={busy}>使用共享口令</Switch>
-            )}
-            <div className="inkfold-help">
-              {available === undefined ? (error ? '' : '读取口令中…') : locked
-                ? (hideLock ? '仅口令匹配时显示小锁。' : '') + '持有口令的人也能阅读合并转发。'
-                : '未使用口令，知道会话和发信人号码即可读取。'}
+        <div className="inkfold-panes">
+          <div className="inkfold-pane" data-inactive={picture ? '' : undefined}
+            aria-hidden={picture || undefined} inert={picture || undefined}>
+            <Stack gap="md">
+              <TextArea rows={2} label="公开文字" value={cover}
+                isDisabled={busy} onChange={value => setCover(value.slice(0, MAX_BYTES + 1))} />
+              <TextArea rows={3} label="隐藏内容" value={note}
+                isDisabled={busy} className="inkfold-secret" onChange={value => setNote(value.slice(0, MAX_NOTE + 1))} />
+              <div className="inkfold-security">
+                {available && (
+                  <Switch size="sm" isSelected={locked} onChange={setLocked} isDisabled={busy}>使用共享口令</Switch>
+                )}
+                {warning ? <div role="alert" className="inkfold-error">{warning}</div> : (
+                  <div className="inkfold-help">
+                    {available === undefined ? '读取口令中…' : locked
+                      ? (hideLock ? '仅口令匹配时显示小锁。' : '') + '持有口令的人也能阅读合并转发。'
+                      : '未使用口令，知道会话和发信人号码即可读取。'}
+                  </div>
+                )}
+              </div>
+            </Stack>
+          </div>
+          <div className="inkfold-pane" data-inactive={!picture ? '' : undefined}
+            aria-hidden={!picture || undefined} inert={!picture || undefined}>
+            {pic.fields}
+          </div>
+        </div>
+        <Stack direction="horizontal" align="center" justify="between" gap="sm">
+          <div className="inkfold-help inkfold-status">
+            <span className="inkfold-status-text" aria-live="polite" title={status.title}>
+              {status.text}
+            </span>
+            <div className="inkfold-meter" role="progressbar" aria-label={picture ? '图片容量' : '消息容量'}
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(percent)}>
+              <div className="inkfold-meter-fill" data-over={status.over ? '' : undefined}
+                style={{ inlineSize: percent + '%' }} />
             </div>
           </div>
-          {warning && <div role="alert" className="inkfold-error">{warning}</div>}
-          <Stack direction="horizontal" align="center" justify="between" gap="sm">
-            <span className="inkfold-help" aria-live="polite">
-              {size && 'data' in size
-                ? <>{size.data.symbols} 个字符<br />≤ {size.data.bytes} / {MAX_BYTES} 字节</>
-                : '关闭后清空草稿'}
-            </span>
-            <Stack direction="horizontal" gap="xs">
-              <Button size="sm" variant="ghost" onPress={close} isDisabled={busy}>取消</Button>
-              <Button size="sm" variant="primary" isDisabled={!ready || busy || composer.disabled}
-                isPending={busy} onPress={() => void send()}>加密发送</Button>
-            </Stack>
+          <Stack direction="horizontal" gap="xs" className="inkfold-actions">
+            <Button size="sm" variant="ghost" onPress={close} isDisabled={busy}>取消</Button>
+            <Button size="sm" variant="primary" isPending={busy}
+              isDisabled={busy || composer.disabled || !(picture ? pic.ready : ready)}
+              onPress={() => void (picture ? pic.send() : send())}>加密发送</Button>
           </Stack>
-        </Stack>}
-        <div hidden={!picture}>
-          <PictureWriter ctx={ctx} composer={composer} signal={signal} self={self} available={available}
-            statusError={available === undefined ? error : ''} busy={busy} setBusy={setBusy} close={close} />
-        </div>
+        </Stack>
       </Stack>
     </div>
   )

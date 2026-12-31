@@ -43,7 +43,7 @@ function FileField({ label, file, accept, change, disabled }: {
   )
 }
 
-export function PictureWriter({ ctx, composer, self, available, statusError, signal, busy, setBusy, close }: {
+export function usePictureWriter({ ctx, composer, self, available, statusError, signal, busy, setBusy, close }: {
   ctx: Context, composer: ComposerToolbarContext, self: number, available?: boolean,
   statusError: string, signal: AbortSignal, busy: boolean, setBusy: (busy: boolean) => void, close: () => void,
 }) {
@@ -93,27 +93,29 @@ export function PictureWriter({ ctx, composer, self, available, statusError, sig
     }
   }
 
-  return (
-    <Stack gap="md">
-      <FileField label="公开封面（PNG）" accept=".png" disabled={busy} file={cover}
-        change={f => { setCover(f); setError('') }} />
-      <FileField label="加密附件" disabled={busy} file={file}
-        change={f => { setFile(f); setError('') }} />
-      {warning || error ? <div role="alert" className="inkfold-error">{warning || error}</div> :
-        <div className="inkfold-help">封面和元数据公开，附件需共享口令。</div>}
-      <Stack direction="horizontal" justify="between" align="center" gap="sm">
-        <span className="inkfold-help" aria-live="polite">
-          {total ? <>合计 {bytes(total)}<br /></> : null}
-          {cover && !file && cover.size < MAX_PNG ? '剩余约 ' + bytes(MAX_PNG - cover.size) : '总大小上限 30 MB'}
-        </span>
-        <Stack direction="horizontal" gap="xs">
-          <Button size="sm" variant="ghost" onPress={close} isDisabled={busy}>取消</Button>
-          <Button size="sm" variant="primary" isPending={busy} isDisabled={busy || !total || !!warning || composer.disabled}
-            onPress={() => void send()}>加密发送</Button>
-        </Stack>
+  const used = total || (cover?.size ?? 0) + (file?.size ?? 0)
+  const over = total > MAX_PNG || (cover?.size ?? 0) > MAX_PNG || (file?.size ?? 0) > MAX_PNG
+  return {
+    ready: Boolean(total && !warning),
+    send,
+    status: {
+      text: total ? '合计 ' + bytes(total) :
+        cover && !file && cover.size < MAX_PNG ? '剩余约 ' + bytes(MAX_PNG - cover.size) : '总大小上限 30 MB',
+      title: undefined as string | undefined,
+      ratio: used / MAX_PNG,
+      over,
+    },
+    fields: (
+      <Stack gap="md">
+        <FileField label="公开封面（PNG）" accept=".png" disabled={busy} file={cover}
+          change={f => { setCover(f); setError('') }} />
+        <FileField label="加密附件" disabled={busy} file={file}
+          change={f => { setFile(f); setError('') }} />
+        {warning || error ? <div role="alert" className="inkfold-error">{warning || error}</div> :
+          <div className="inkfold-help">封面和元数据公开，附件需共享口令。</div>}
       </Stack>
-    </Stack>
-  )
+    ),
+  }
 }
 
 type DisplayFile = Extracted<Uint8Array<ArrayBuffer>>
